@@ -16,6 +16,7 @@
     ]
   },
   "license": "BSD-3-Clause",
+  "icon": "assets/potentia/icon.png",
   "environment": "client",
   "depends": {
     "fabricloader": ">=${loader_version}",
