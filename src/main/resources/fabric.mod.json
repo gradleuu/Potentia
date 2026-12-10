@@ -3,7 +3,7 @@
   "id": "potentia",
   "version": "${version}",
   "name": "Potentia",
-  "description": "UMM-like ability hud.",
+  "description": "Abilities cooldown hud using Monumentum API.",
   "authors": [
     "Max Panicle"
   ],
