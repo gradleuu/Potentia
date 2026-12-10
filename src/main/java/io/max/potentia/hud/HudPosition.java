@@ -1,45 +1,57 @@
 package io.max.potentia.hud;
 
-public record HudPosition(float anchorX, float anchorY, int offsetX, int offsetY) {
+public record HudPosition(
+    float relativeX, float relativeY, int offsetX, int offsetY, float alignX, float alignY) {
+
   public HudPosition {
-    anchorX = Math.max(0f, Math.min(1f, anchorX));
-    anchorY = Math.max(0f, Math.min(1f, anchorY));
+    relativeX = clamp01(relativeX);
+    relativeY = clamp01(relativeY);
+    alignX = clamp01(alignX);
+    alignY = clamp01(alignY);
   }
 
-  public static HudPosition of(float anchorX, float anchorY, int offsetX, int offsetY) {
-    return new HudPosition(anchorX, anchorY, offsetX, offsetY);
+  public int left(int screenWidth, int width) {
+    return Math.round(screenWidth * relativeX + offsetX - alignX * width);
   }
 
-  public static HudPosition topLeft(int x, int y) {
-    return new HudPosition(0f, 0f, x, y);
+  public int top(int screenHeight, int height) {
+    return Math.round(screenHeight * relativeY + offsetY - alignY * height);
   }
 
-  public int leftEdge(int screenWidth, int itemWidth) {
-    return Math.round((screenWidth - itemWidth) * anchorX) + offsetX;
+  public static HudPosition dragged(
+      double left,
+      double top,
+      int width,
+      int height,
+      int screenWidth,
+      int screenHeight,
+      boolean snapToCentre) {
+    float anchorX = nearestAnchor(left, width, screenWidth);
+    float anchorY = nearestAnchor(top, height, screenHeight);
+    int offsetX = (int) Math.round(left - screenWidth * anchorX + anchorX * width);
+    int offsetY = (int) Math.round(top - screenHeight * anchorY + anchorY * height);
+    if (snapToCentre) {
+      if (anchorX == 0.5f && Math.abs(offsetX) < 10) {
+        offsetX = 0;
+      }
+      if (anchorY == 0.5f && Math.abs(offsetY) < 10) {
+        offsetY = 0;
+      }
+    }
+    return new HudPosition(anchorX, anchorY, offsetX, offsetY, anchorX, anchorY);
   }
 
-  public int topEdge(int screenHeight, int itemHeight) {
-    return Math.round((screenHeight - itemHeight) * anchorY) + offsetY;
+  private static float nearestAnchor(double start, int size, int screenSize) {
+    double toStart = start;
+    double toMiddle = Math.abs(start + size / 2.0 - screenSize / 2.0);
+    double toEnd = screenSize - (start + size);
+    if (toStart < toMiddle && toStart < toEnd) {
+      return 0f;
+    }
+    return toMiddle < toEnd ? 0.5f : 1f;
   }
 
-  public static HudPosition fromCorner(
-      int left, int top, int itemWidth, int itemHeight, int screenWidth, int screenHeight) {
-    float anchorX = snapToNearestAnchor((left + itemWidth * 0.5f) / screenWidth);
-    float anchorY = snapToNearestAnchor((top + itemHeight * 0.5f) / screenHeight);
-    return new HudPosition(
-        anchorX,
-        anchorY,
-        Math.round(left - (screenWidth - itemWidth) * anchorX),
-        Math.round(top - (screenHeight - itemHeight) * anchorY));
-  }
-
-  private static float snapToNearestAnchor(float ratio) {
-    if (ratio < 0.15f) return 0f;
-    if (ratio < 0.375f) return 0.25f;
-    if (ratio < 0.5f) return 0.45f;
-    if (ratio < 0.525f) return 0.5f;
-    if (ratio < 0.6f) return 0.55f;
-    if (ratio < 0.85f) return 0.75f;
-    return 1f;
+  private static float clamp01(float value) {
+    return Math.max(0f, Math.min(1f, value));
   }
 }

@@ -13,18 +13,28 @@
   "entrypoints": {
     "client": [
       "io.max.potentia.Potentia"
+    ],
+    "modmenu": [
+      "io.max.potentia.config.ModMenuIntegration"
     ]
   },
-  "license": "BSD-3-Clause",
+  "mixins": [
+    "potentia.mixins.json"
+  ],
+  "license": "GPL-3.0-or-later",
   "icon": "assets/potentia/icon.png",
   "environment": "client",
   "depends": {
     "fabricloader": ">=${loader_version}",
     "fabric-api": ">=0.97.3",
     "minecraft": "${minecraft_version}",
-    "monumentum-api": ">=${monumentum_api_version}"
+    "monumentum-api": ">=${monumentum_api_version}",
+    "yet_another_config_lib_v3": ">=${yacl_min_version}"
   },
   "recommends": {
     "monumentum": "*"
+  },
+  "suggests": {
+    "modmenu": "*"
   }
 }

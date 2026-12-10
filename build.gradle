@@ -12,7 +12,18 @@ base {
 
 repositories {
     maven {
-        url = uri('https://maven.wispforest.io/releases/')
+        name = 'Xander Maven'
+        url = uri('https://maven.isxander.dev/releases')
+    }
+    maven {
+        name = 'Quilt'
+        url = uri('https://maven.quiltmc.org/repository/release')
+    }
+    maven {
+        url = uri('https://maven.terraformersmc.com/')
+        content {
+            includeGroup('com.terraformersmc')
+        }
     }
     maven {
         url = uri('https://pkgs.dev.azure.com/djtheredstoner/DevAuth/_packaging/public/maven/v1')
@@ -22,8 +33,6 @@ repositories {
     }
 }
 
-def owoVersion = libs.versions.owo.get()
-
 dependencies {
     minecraft("com.mojang:minecraft:${libs.versions.minecraft.get()}")
     mappings("net.fabricmc:yarn:${libs.versions.yarn.mappings.get()}:v2")
@@ -31,20 +40,19 @@ dependencies {
     modRuntimeOnly(libs.devauth)
     modImplementation(libs.fabric.loader)
     modImplementation(libs.fabric.api)
-    modImplementation("io.wispforest:owo-lib:${owoVersion}")
-
-    // Only the API — never :Monumentum. Any mod that registers ClassApi/AbilityApi feeds the bar.
+    modImplementation("dev.isxander:yet-another-config-lib:${project.yacl_version}")
+    modCompileOnly(libs.modmenu)
+    modLocalRuntime(libs.modmenu)
     implementation project(path: ':MonumentumApi', configuration: 'namedElements')
     include project(path: ':MonumentumApi')
-
-    include("io.wispforest:owo-sentinel:${owoVersion}")
 }
 
 def resourceProperties = [
         version: project.version,
         minecraft_version: libs.versions.minecraft.get(),
         loader_version: libs.versions.fabric.loader.get(),
-        monumentum_api_version: project.monumentum_api_version
+        monumentum_api_version: project.monumentum_api_version,
+        yacl_min_version: project.yacl_version.split('\\+')[0]
 ]
 
 tasks.named('processResources') {
@@ -69,6 +77,12 @@ java {
     }
 
     withSourcesJar()
+}
+
+tasks.named('jar') {
+    from('LICENSE.txt') {
+        rename { "LICENSE_Potentia.txt" }
+    }
 }
 
 publishing {

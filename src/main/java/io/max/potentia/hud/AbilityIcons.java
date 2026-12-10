@@ -92,13 +92,22 @@ public final class AbilityIcons {
     return sprite != null ? sprite : shared("unknown_border" + suffix);
   }
 
+  public static @Nullable Sprite durationBar(String className, String part) {
+    Sprite sprite = find(className + "/" + className + "_bar_" + part);
+    return sprite != null ? sprite : find("shaman/shaman_bar_" + part);
+  }
+
   public static Sprite shared(String name) {
     Sprite sprite = find(name);
     return sprite != null ? sprite : atlas.sprite(id(Potentia.MOD_ID, name));
   }
 
   private static @Nullable Sprite find(String path) {
-    Sprite sprite = atlas.sprite(id(AbilityIcons.PACK, path));
+    Sprite sprite = present(atlas.sprite(id(PACK, path)));
+    return sprite != null ? sprite : present(atlas.sprite(id(Potentia.MOD_ID, path)));
+  }
+
+  private static @Nullable Sprite present(Sprite sprite) {
     return sprite.getContents().getId().equals(MissingSprite.getMissingSpriteId()) ? null : sprite;
   }
 
