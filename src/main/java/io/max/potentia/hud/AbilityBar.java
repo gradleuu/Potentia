@@ -6,12 +6,14 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import io.max.monumentum.api.ability.Ability;
 import io.max.monumentum.api.playerclass.AbilityInfo;
 import io.max.monumentum.api.playerclass.ClassInfo;
+import io.max.monumentum.api.status.PlayerStatus;
 import io.max.potentia.config.PotentiaConfig;
 import io.max.potentia.config.PotentiaConfig.DurationBarSide;
 import io.max.potentia.config.PotentiaConfig.DurationMode;
 import io.max.potentia.config.PotentiaConfig.TextPosition;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.font.TextRenderer;
@@ -27,7 +29,7 @@ public final class AbilityBar {
   private static final int PLACEHOLDER_ICONS = 3;
 
   public record Slot(
-      AbilityInfo info, @Nullable Ability ability, String owner, String orderId, int apiIndex) {
+      AbilityInfo info, @Nullable Ability ability, String owner, String orderId, int packetIndex) {
     public String name() {
       return info.name();
     }
@@ -210,8 +212,9 @@ public final class AbilityBar {
     boolean ascending = o.ascendingRenderOrder;
     boolean showAll = showsEverything();
     int textColor = 0xFF000000 | o.textColor.getRGB() & 0xFFFFFF;
-    int silence = AbilityTracker.silenceTicks();
-    int initialSilence = tracker.initialSilenceTicks();
+    PlayerStatus status = AbilityTracker.status();
+    int silence = status.silenceRemainingTicks();
+    int initialSilence = status.initialSilenceTicks();
     float silenceFraction =
         silence <= 0 || initialSilence <= 0 ? 0 : (float) silence / initialSilence;
     long now = System.nanoTime();
@@ -257,7 +260,7 @@ public final class AbilityBar {
     float sx = x - (scaled - size) / 2;
     float sy = y - (scaled - size) / 2;
 
-    float durationFraction = durationFraction(slot, state, now);
+    float durationFraction = durationFraction(slot);
     if (durationFraction > 0 && o.durationMode == DurationMode.CIRCLE) {
       int colour = durationFraction > 0.1f ? 0xFF00FF00 : 0xFFFF0000;
       float thickness = Math.max(1, 4 * size / 32f);
@@ -273,8 +276,8 @@ public final class AbilityBar {
 
     int fullCooldown = slot.info().cooldownTicks();
     if (fullCooldown > 0) {
-      float remaining = tracker.smoothCooldown(slot.name(), slot.cooldownTicks(), now);
-      float fraction = Math.min(Math.max(remaining / fullCooldown, silenceFraction), 1);
+      float cooldown = (float) slot.cooldownTicks() / fullCooldown;
+      float fraction = Math.min(Math.max(cooldown, silenceFraction), 1);
       if (fraction > 0) {
         Sprite overlay = AbilityIcons.shared("cooldown_overlay");
         float height =
@@ -296,16 +299,12 @@ public final class AbilityBar {
     }
   }
 
-  private float durationFraction(Slot slot, @Nullable AbilityTracker.State state, long now) {
-    int initial = state == null ? 0 : state.initialDurationTicks;
+  private static float durationFraction(Slot slot) {
+    int initial = slot.ability() == null ? 0 : slot.ability().initialDurationTicks();
     if (initial <= 0) {
       initial = slot.info().durationTicks().orElse(0);
     }
-    if (initial <= 0) {
-      return 0;
-    }
-    float remaining = tracker.smoothDuration(slot.name(), slot.durationTicks(), now);
-    return Math.min(1, remaining / initial);
+    return initial <= 0 ? 0 : Math.min(1, (float) slot.durationTicks() / initial);
   }
 
   private static void drawDurationBar(
@@ -383,6 +382,33 @@ public final class AbilityBar {
       String charges = String.valueOf(slot.charges());
       Draw.outlinedText(context, font, charges, x + o.textOffset, y + o.textOffset, colour);
     }
+    if (o.showDurationText && slot.durationTicks() > 0) {
+      drawDurationText(context, font, o, slot.durationTicks(), x, y, size, colour);
+    }
+  }
+
+  private static void drawDurationText(
+      DrawContext context,
+      TextRenderer font,
+      PotentiaConfig o,
+      int ticks,
+      int x,
+      int y,
+      int size,
+      int colour) {
+    String text = String.format(Locale.ROOT, "%.1f", ticks / 20f);
+    float width = font.getWidth(text) * 0.5f;
+    float height = font.fontHeight * 0.5f;
+    MatrixStack matrices = context.getMatrices();
+    matrices.push();
+    if (o.horizontal) {
+      matrices.translate(x + (size - width) / 2, y - height - 1, 0);
+    } else {
+      matrices.translate(x - width - 2, y + (size - height) / 2, 0);
+    }
+    matrices.scale(0.5f, 0.5f, 1);
+    context.drawText(font, text, 0, 0, colour, true);
+    matrices.pop();
   }
 
   static String formatTicks(int ticks, int tenthsBelowSeconds) {

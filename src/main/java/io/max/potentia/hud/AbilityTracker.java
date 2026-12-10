@@ -10,6 +10,7 @@ import io.max.monumentum.api.playerclass.AbilityInfo;
 import io.max.monumentum.api.playerclass.ClassApi;
 import io.max.monumentum.api.playerclass.ClassInfo;
 import io.max.monumentum.api.playerclass.event.ClassChangeCallback;
+import io.max.monumentum.api.status.PlayerStatus;
 import io.max.monumentum.api.status.StatusApi;
 import io.max.potentia.config.PotentiaConfig;
 import java.util.ArrayList;
@@ -19,79 +20,42 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.sound.PositionedSoundInstance;
 import net.minecraft.client.sound.SoundInstance;
+import net.minecraft.client.sound.SoundManager;
 import net.minecraft.sound.SoundCategory;
 import net.minecraft.util.Identifier;
 import net.minecraft.util.math.random.Random;
 import org.jetbrains.annotations.Nullable;
 
 public final class AbilityTracker {
-  private static final long TICK_NANOS = 50_000_000L;
   private static final String PACK = "unofficial-monumenta-mod";
   private static final Identifier READY_SOUND = new Identifier(PACK, "cooldown_ping");
   private static final Identifier READY_SOUND_ALT = new Identifier(PACK, "cooldown_ping_alt");
+  private static final Identifier FALLBACK_SOUND = new Identifier("block.note_block.pling");
+  private static final Identifier FALLBACK_SOUND_ALT = new Identifier("block.note_block.bell");
 
   public static final class State {
     long readyAtNanos = Long.MIN_VALUE;
-    int initialDurationTicks;
     Set<Kind> lastKinds = Set.of();
     long lastChangeNanos = Long.MIN_VALUE;
     int changes;
-    private final Countdown cooldown = new Countdown();
-    private final Countdown duration = new Countdown();
-  }
-
-  private static final class Countdown {
-    private int seenTicks = -1;
-    private long seenAtNanos;
-
-    float smooth(int ticks, long now) {
-      if (ticks != seenTicks) {
-        seenTicks = ticks;
-        seenAtNanos = now;
-      }
-      if (ticks <= 0) {
-        return 0;
-      }
-      float sinceDrop = Math.min(1f, (now - seenAtNanos) / (float) TICK_NANOS);
-      return Math.max(ticks - 1, ticks - sinceDrop);
-    }
   }
 
   private final Map<String, State> states = new HashMap<>();
   private final Random random = Random.create();
-  private int initialSilenceTicks;
-  private long classChangedNanos = Long.MIN_VALUE;
 
   public void start() {
     AbilityChangeCallback.EVENT.register(this::onAbilityChange);
-    ClassChangeCallback.EVENT.register((previous, current) -> onClassChange(current));
-    ClientTickEvents.END_CLIENT_TICK.register(client -> trackSilence());
+    ClassChangeCallback.EVENT.register((previous, current) -> rememberOrder(current));
     ClientPlayConnectionEvents.DISCONNECT.register(
-        (handler, client) -> client.execute(this::reset));
-  }
-
-  private void reset() {
-    states.clear();
-    initialSilenceTicks = 0;
-  }
-
-  private State state(String name) {
-    return states.computeIfAbsent(name, n -> new State());
+        (handler, client) -> client.execute(states::clear));
   }
 
   public @Nullable State find(String name) {
     return states.get(name);
-  }
-
-  private void onClassChange(ClassInfo current) {
-    classChangedNanos = System.nanoTime();
-    initialSilenceTicks = 0;
-    rememberOrder(current);
   }
 
   private static void rememberOrder(ClassInfo playerClass) {
@@ -110,23 +74,16 @@ public final class AbilityTracker {
   }
 
   private void onAbilityChange(AbilityChange change) {
-    long now = System.nanoTime();
     if (change.has(Kind.REMOVED)) {
       states.remove(change.name());
       return;
     }
-    State state = state(change.name());
+    State state = states.computeIfAbsent(change.name(), n -> new State());
     state.lastKinds = change.kinds();
-    state.lastChangeNanos = now;
+    state.lastChangeNanos = System.nanoTime();
     state.changes++;
-    if (change.has(Kind.ACTIVATED)) {
-      int remaining = change.current().map(Ability::remainingDurationTicks).orElse(0);
-      int full =
-          currentClass().ability(change.name()).map(i -> i.durationTicks().orElse(0)).orElse(0);
-      state.initialDurationTicks = Math.max(remaining, full);
-    }
     if (change.has(Kind.COOLDOWN_ENDED)) {
-      state.readyAtNanos = now;
+      state.readyAtNanos = state.lastChangeNanos;
       playReadySound(change.name());
     }
   }
@@ -136,37 +93,31 @@ public final class AbilityTracker {
     if (!config.enabled || config.readySoundVolume <= 0) {
       return;
     }
-    List<AbilityInfo> ordered = ordered(currentClass());
-    int index = 0;
-    for (int i = 0; i < ordered.size(); i++) {
-      if (ordered.get(i).name().equals(name)) {
-        index = i;
-      }
-    }
+    List<String> names = ordered(currentClass()).stream().map(AbilityInfo::name).toList();
+    int index = Math.max(0, names.indexOf(name));
     float min = config.readySoundPitchMin;
     float max = config.readySoundPitchMax;
-    float pitch = index == 0 ? min : min + (max - min) * index / (ordered.size() - 1);
-    MinecraftClient.getInstance()
-        .getSoundManager()
-        .play(
-            new PositionedSoundInstance(
-                config.readySoundAlternative ? READY_SOUND_ALT : READY_SOUND,
-                SoundCategory.MASTER,
-                config.readySoundVolume,
-                pitch,
-                random,
-                false,
-                0,
-                SoundInstance.AttenuationType.NONE,
-                0,
-                0,
-                0,
-                true));
-  }
+    float pitch = index == 0 ? min : min + (max - min) * index / (names.size() - 1);
 
-  private void trackSilence() {
-    int silence = silenceTicks();
-    initialSilenceTicks = silence <= 0 ? 0 : Math.max(initialSilenceTicks, silence);
+    SoundManager sounds = MinecraftClient.getInstance().getSoundManager();
+    Identifier sound = config.readySoundAlternative ? READY_SOUND_ALT : READY_SOUND;
+    if (sounds.get(sound) == null) {
+      sound = config.readySoundAlternative ? FALLBACK_SOUND_ALT : FALLBACK_SOUND;
+    }
+    sounds.play(
+        new PositionedSoundInstance(
+            sound,
+            SoundCategory.MASTER,
+            config.readySoundVolume,
+            pitch,
+            random,
+            false,
+            0,
+            SoundInstance.AttenuationType.NONE,
+            0,
+            0,
+            0,
+            true));
   }
 
   public static ClassInfo currentClass() {
@@ -177,28 +128,17 @@ public final class AbilityTracker {
     return MonumentumApi.find(AbilityApi.class).flatMap(api -> api.ability(name)).orElse(null);
   }
 
-  public static int silenceTicks() {
-    return MonumentumApi.find(StatusApi.class)
-        .map(s -> s.status().silenceRemainingTicks())
-        .orElse(0);
-  }
-
-  public int initialSilenceTicks() {
-    return initialSilenceTicks;
-  }
-
-  public long classChangedNanos() {
-    return classChangedNanos;
+  public static PlayerStatus status() {
+    return MonumentumApi.find(StatusApi.class).map(StatusApi::status).orElse(PlayerStatus.NONE);
   }
 
   public static List<AbilityInfo> ordered(ClassInfo playerClass) {
     List<String> order = PotentiaConfig.get().order;
     List<AbilityInfo> sorted = new ArrayList<>(playerClass.abilities());
-    sorted.sort(
-        Comparator.comparingInt(info -> {
-          int i = order.indexOf(orderId(info, playerClass));
-          return i < 0 ? Integer.MAX_VALUE : i;
-        }));
+    sorted.sort(Comparator.comparingInt(info -> {
+      int i = order.indexOf(orderId(info, playerClass));
+      return i < 0 ? Integer.MAX_VALUE : i;
+    }));
     return sorted;
   }
 
@@ -208,13 +148,5 @@ public final class AbilityTracker {
 
   public static String owner(AbilityInfo info, ClassInfo playerClass) {
     return info.className().orElse(playerClass.name());
-  }
-
-  public float smoothCooldown(String name, int ticks, long now) {
-    return state(name).cooldown.smooth(ticks, now);
-  }
-
-  public float smoothDuration(String name, int ticks, long now) {
-    return state(name).duration.smooth(ticks, now);
   }
 }

@@ -7,6 +7,7 @@ import io.max.monumentum.api.ability.AbilityChange.Kind;
 import io.max.monumentum.api.playerclass.AbilityInfo;
 import io.max.monumentum.api.playerclass.ClassApi;
 import io.max.monumentum.api.playerclass.ClassInfo;
+import io.max.monumentum.api.status.PlayerStatus;
 import io.max.monumentum.api.status.StatusApi;
 import io.max.potentia.config.PotentiaConfig;
 import io.max.potentia.hud.AbilityBar.Slot;
@@ -45,12 +46,13 @@ final class DebugOverlay {
       List<String> lines = lines(slots.get(i), tracker, now);
       tallest = Math.max(tallest, lines.size());
       float x = o.horizontal ? i * step : size + 3;
-      float y = o.horizontal ? -2 - lines.size() * lineHeight * SCALE : i * step;
+      float y = o.horizontal ? -2 - (lines.size() + 1) * lineHeight * SCALE : i * step;
       drawLines(context, font, lines, x, y, lineHeight, LINE);
     }
 
-    List<String> header = List.of(header(tracker, slots.size(), now));
-    float headerY = (o.horizontal ? -2 - tallest * lineHeight * SCALE : 0) - 2 - lineHeight * SCALE;
+    List<String> header = List.of(header(slots.size()));
+    float above = o.horizontal ? -2 - (tallest + 1) * lineHeight * SCALE : 0;
+    float headerY = above - 2 - lineHeight * SCALE;
     drawLines(context, font, header, 0, headerY, lineHeight, HEADER);
     matrices.pop();
   }
@@ -80,10 +82,10 @@ final class DebugOverlay {
     AbilityTracker.State state = tracker.find(slot.name());
     List<String> lines = new ArrayList<>();
     lines.add(slot.name());
-    lines.add(slot.owner() + " · api#" + slot.apiIndex());
+    lines.add(slot.owner() + " · packet#" + slot.packetIndex());
     lines.add("cd " + slot.cooldownTicks() + "/" + info.cooldownTicks() + "t");
     lines.add("ch " + slot.charges() + "/" + info.maxCharges());
-    int initial = state == null ? 0 : state.initialDurationTicks;
+    int initial = ability == null ? 0 : ability.initialDurationTicks();
     String full =
         info.durationTicks().isPresent() ? String.valueOf(info.durationTicks().getAsInt()) : "-";
     lines.add("dur " + slot.durationTicks() + "/" + initial + " (" + full + ")");
@@ -104,33 +106,23 @@ final class DebugOverlay {
         .collect(Collectors.joining(","));
   }
 
-  private static String header(AbilityTracker tracker, int shown, long now) {
+  private static String header(int shown) {
     ClassInfo playerClass = AbilityTracker.currentClass();
-    String providers =
-        flag("class", MonumentumApi.find(ClassApi.class).isPresent())
-            + flag(" ability", MonumentumApi.find(AbilityApi.class).isPresent())
-            + flag(" status", MonumentumApi.find(StatusApi.class).isPresent());
-    String classAge =
-        tracker.classChangedNanos() == Long.MIN_VALUE
-            ? "never"
-            : age(now - tracker.classChangedNanos()) + " ago";
-    return playerClass.name()
-        + " · "
-        + shown
-        + "/"
-        + playerClass.abilities().size()
-        + " shown · silence "
-        + AbilityTracker.silenceTicks()
-        + "/"
-        + tracker.initialSilenceTicks()
-        + "t · class "
-        + classAge
-        + " · "
-        + providers;
+    PlayerStatus status = AbilityTracker.status();
+    return "%s · %d/%d shown · silence %d/%dt · class%s ability%s status%s"
+        .formatted(
+            playerClass.name(),
+            shown,
+            playerClass.abilities().size(),
+            status.silenceRemainingTicks(),
+            status.initialSilenceTicks(),
+            provided(ClassApi.class),
+            provided(AbilityApi.class),
+            provided(StatusApi.class));
   }
 
-  private static String flag(String name, boolean present) {
-    return name + (present ? "+" : "-");
+  private static String provided(Class<?> service) {
+    return MonumentumApi.find(service).isPresent() ? "+" : "-";
   }
 
   private static String age(long nanos) {

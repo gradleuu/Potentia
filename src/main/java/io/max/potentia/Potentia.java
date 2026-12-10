@@ -2,6 +2,7 @@ package io.max.potentia;
 
 import io.max.potentia.config.ConfigScreen;
 import io.max.potentia.config.PotentiaConfig;
+import io.max.potentia.config.UmmImport;
 import io.max.potentia.hud.AbilityBar;
 import io.max.potentia.hud.AbilityIcons;
 import io.max.potentia.hud.AbilityTracker;
@@ -39,6 +40,7 @@ public final class Potentia implements ClientModInitializer {
     tracker.start();
     bar = new AbilityBar(tracker);
     new BarInteraction(bar).register();
+    UmmImport.register();
 
     KeyBinding edit = key("key.potentia.hud_editor");
     KeyBinding debug = key("key.potentia.debug_overlay");
