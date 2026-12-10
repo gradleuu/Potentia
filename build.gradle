@@ -1,0 +1,81 @@
+plugins {
+    alias(libs.plugins.fabric.loom)
+    id 'maven-publish'
+}
+
+version = project.potentia_version
+group = project.maven_group
+
+base {
+    archivesName = 'Potentia'
+}
+
+repositories {
+    maven {
+        url = uri('https://maven.wispforest.io/releases/')
+    }
+    maven {
+        url = uri('https://pkgs.dev.azure.com/djtheredstoner/DevAuth/_packaging/public/maven/v1')
+        content {
+            includeGroup('me.djtheredstoner')
+        }
+    }
+}
+
+def owoVersion = libs.versions.owo.get()
+
+dependencies {
+    minecraft("com.mojang:minecraft:${libs.versions.minecraft.get()}")
+    mappings("net.fabricmc:yarn:${libs.versions.yarn.mappings.get()}:v2")
+
+    modRuntimeOnly(libs.devauth)
+    modImplementation(libs.fabric.loader)
+    modImplementation(libs.fabric.api)
+    modImplementation("io.wispforest:owo-lib:${owoVersion}")
+
+    // Only the API — never :Monumentum. Any mod that registers ClassApi/AbilityApi feeds the bar.
+    implementation project(path: ':MonumentumApi', configuration: 'namedElements')
+    include project(path: ':MonumentumApi')
+
+    include("io.wispforest:owo-sentinel:${owoVersion}")
+}
+
+def resourceProperties = [
+        version: project.version,
+        minecraft_version: libs.versions.minecraft.get(),
+        loader_version: libs.versions.fabric.loader.get(),
+        monumentum_api_version: project.monumentum_api_version
+]
+
+tasks.named('processResources') {
+    inputs.properties(resourceProperties)
+    filteringCharset = 'UTF-8'
+
+    filesMatching('fabric.mod.json') {
+        expand(resourceProperties)
+    }
+}
+
+def targetJavaVersion = 17
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release.set(targetJavaVersion)
+}
+
+java {
+    if (JavaVersion.current() < JavaVersion.toVersion(targetJavaVersion)) {
+        toolchain.languageVersion = JavaLanguageVersion.of(targetJavaVersion)
+    }
+
+    withSourcesJar()
+}
+
+publishing {
+    publications {
+        create('mavenJava', MavenPublication) {
+            artifactId = 'Potentia'
+            from components.java
+        }
+    }
+}

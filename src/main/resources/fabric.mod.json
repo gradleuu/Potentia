@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "id": "potentia",
+  "version": "${version}",
+  "name": "Potentia",
+  "description": "UMM-like ability hud.",
+  "authors": [
+    "Max Panicle"
+  ],
+  "contact": {
+    "repo": "https://github.com/gradleuu/Potentia"
+  },
+  "entrypoints": {
+    "client": [
+      "io.max.potentia.Potentia"
+    ]
+  },
+  "license": "BSD-3-Clause",
+  "environment": "client",
+  "depends": {
+    "fabricloader": ">=${loader_version}",
+    "fabric-api": ">=0.97.3",
+    "minecraft": "${minecraft_version}",
+    "monumentum-api": ">=${monumentum_api_version}"
+  },
+  "recommends": {
+    "monumentum": "*"
+  }
+}
