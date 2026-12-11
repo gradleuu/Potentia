@@ -1,7 +1,5 @@
+[![Release](https://github.com/gradleuu/Potentia/actions/workflows/release.yml/badge.svg)](https://github.com/gradleuu/Potentia/actions/workflows/release.yml)
 ### Building
-
-This is a submodule of [Monumentum](https://github.com/gradleuu/Monumentum).
-
 ```sh
 git clone --recursive https://github.com/gradleuu/Monumentum.git
 cd Monumentum
