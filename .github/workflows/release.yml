@@ -43,10 +43,10 @@ jobs:
         working-directory: monumentum
         shell: bash
         run: |
-          VERSION="$(sed -n 's/^potentia_version=//p' Potentia/gradle.properties | head -n 1 | tr -d '\r')"
+          VERSION="$(sed -n 's/^mod_version=//p' Potentia/gradle.properties | head -n 1 | tr -d '\r')"
 
           if [[ -z "$VERSION" ]]; then
-            echo "::error::Could not find potentia_version in Potentia/gradle.properties"
+            echo "::error::Could not find mod_version in Potentia/gradle.properties"
             exit 1
           fi
 
