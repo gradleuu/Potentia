@@ -1,0 +1,76 @@
+name: Release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build and publish
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Potentia
+        uses: actions/checkout@v7
+        with:
+          path: potentia
+
+      - name: Checkout Monumentum (build root)
+        uses: actions/checkout@v7
+        with:
+          repository: gradleuu/Monumentum
+          path: monumentum
+
+      - name: Use this commit's Potentia inside the Monumentum build
+        run: |
+          rm -rf monumentum/Potentia
+          cp -r potentia monumentum/Potentia
+          rm -rf monumentum/Potentia/.git
+
+      - name: Set up Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Build Potentia
+        id: build
+        working-directory: monumentum
+        shell: bash
+        run: |
+          VERSION="$(sed -n 's/^potentia_version=//p' Potentia/gradle.properties | head -n 1 | tr -d '\r')"
+
+          if [[ -z "$VERSION" ]]; then
+            echo "::error::Could not find potentia_version in Potentia/gradle.properties"
+            exit 1
+          fi
+
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+          ./gradlew --no-daemon :Potentia:build
+
+      - name: Publish Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.build.outputs.version }}
+        shell: bash
+        run: |
+          TAG="v${VERSION}"
+          JAR="monumentum/Potentia/build/libs/Potentia-${VERSION}.jar"
+
+          if [[ ! -f "$JAR" ]]; then
+            echo "::error::JAR not found: $JAR"
+            ls -lah monumentum/Potentia/build/libs || true
+            exit 1
+          fi
+
+          gh release create "$TAG" "$JAR" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "Potentia ${VERSION}" \
+            --generate-notes
