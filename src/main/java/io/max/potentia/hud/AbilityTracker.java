@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.sound.PositionedSoundInstance;
@@ -36,26 +37,58 @@ public final class AbilityTracker {
   private static final Identifier READY_SOUND_ALT = new Identifier(PACK, "cooldown_ping_alt");
   private static final Identifier FALLBACK_SOUND = new Identifier("block.note_block.pling");
   private static final Identifier FALLBACK_SOUND_ALT = new Identifier("block.note_block.bell");
+  private static final long TICK_NANOS = 50_000_000L;
 
   public static final class State {
     long readyAtNanos = Long.MIN_VALUE;
     Set<Kind> lastKinds = Set.of();
     long lastChangeNanos = Long.MIN_VALUE;
     int changes;
+    int reducedTicks;
+    long reducedAtNanos = Long.MIN_VALUE;
+    private int seenCooldownTicks;
+    private long seenAtNanos;
   }
 
   private final Map<String, State> states = new HashMap<>();
   private final Random random = Random.create();
+  private long lastActivityNanos = System.nanoTime();
 
   public void start() {
     AbilityChangeCallback.EVENT.register(this::onAbilityChange);
     ClassChangeCallback.EVENT.register((previous, current) -> rememberOrder(current));
+    ClientTickEvents.END_CLIENT_TICK.register(client -> detectReductions());
     ClientPlayConnectionEvents.DISCONNECT.register(
         (handler, client) -> client.execute(states::clear));
   }
 
   public @Nullable State find(String name) {
     return states.get(name);
+  }
+
+  public long lastActivityNanos() {
+    return lastActivityNanos;
+  }
+
+  private void detectReductions() {
+    long now = System.nanoTime();
+    for (AbilityInfo info : currentClass().abilities()) {
+      Ability ability = ability(info.name());
+      if (ability == null) {
+        continue;
+      }
+      State state = states.computeIfAbsent(info.name(), n -> new State());
+      int remaining = ability.remainingCooldownTicks();
+      int elapsed = (int) ((now - state.seenAtNanos) / TICK_NANOS);
+      int cut = Math.max(0, state.seenCooldownTicks - elapsed) - remaining;
+      if (state.seenCooldownTicks > 0 && cut >= PotentiaConfig.get().reductionMinTicks) {
+        state.reducedTicks = cut;
+        state.reducedAtNanos = now;
+        lastActivityNanos = now;
+      }
+      state.seenCooldownTicks = remaining;
+      state.seenAtNanos = now;
+    }
   }
 
   private static void rememberOrder(ClassInfo playerClass) {
@@ -82,6 +115,7 @@ public final class AbilityTracker {
     state.lastKinds = change.kinds();
     state.lastChangeNanos = System.nanoTime();
     state.changes++;
+    lastActivityNanos = state.lastChangeNanos;
     if (change.has(Kind.COOLDOWN_ENDED)) {
       state.readyAtNanos = state.lastChangeNanos;
       playReadySound(change.name());

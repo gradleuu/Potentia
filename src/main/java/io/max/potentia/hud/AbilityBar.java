@@ -10,6 +10,7 @@ import io.max.monumentum.api.status.PlayerStatus;
 import io.max.potentia.config.PotentiaConfig;
 import io.max.potentia.config.PotentiaConfig.DurationBarSide;
 import io.max.potentia.config.PotentiaConfig.DurationMode;
+import io.max.potentia.config.PotentiaConfig.DurationTextPosition;
 import io.max.potentia.config.PotentiaConfig.TextPosition;
 import java.util.ArrayList;
 import java.util.List;
@@ -18,7 +19,9 @@ import java.util.Optional;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.font.TextRenderer;
 import net.minecraft.client.gui.DrawContext;
+import net.minecraft.client.gui.screen.ChatScreen;
 import net.minecraft.client.texture.Sprite;
+import net.minecraft.client.util.Window;
 import net.minecraft.client.util.math.MatrixStack;
 import net.minecraft.text.Text;
 import net.minecraft.util.math.RotationAxis;
@@ -27,6 +30,7 @@ import org.jetbrains.annotations.Nullable;
 public final class AbilityBar {
   static final long TICK_NANOS = 50_000_000L;
   private static final int PLACEHOLDER_ICONS = 3;
+  private static final int PINNED_GAP = 2;
 
   public record Slot(
       AbilityInfo info, @Nullable Ability ability, String owner, String orderId, int packetIndex) {
@@ -64,26 +68,59 @@ public final class AbilityBar {
   private final AbilityTracker tracker;
   private @Nullable String reordering;
   private boolean broken;
+  private float alpha = 1;
+  private long lastBusyNanos = System.nanoTime();
 
   public AbilityBar(AbilityTracker tracker) {
     this.tracker = tracker;
   }
 
   public List<Slot> slots() {
-    ClassInfo playerClass = AbilityTracker.currentClass();
     boolean showAll = showsEverything();
+    List<String> pinned = PotentiaConfig.get().pinned;
+    return allSlots().stream()
+        .filter(slot -> !pinned.contains(slot.orderId()) && isVisible(slot, true, showAll))
+        .toList();
+  }
+
+  public List<Slot> pinnedSlots() {
+    List<String> pinned = PotentiaConfig.get().pinned;
+    return allSlots().stream().filter(slot -> pinned.contains(slot.orderId())).toList();
+  }
+
+  public Bounds pinnedBounds(List<Slot> pinned) {
+    PotentiaConfig o = PotentiaConfig.get();
+    int size = Math.max(1, o.pinnedSize);
+    int length = size * pinned.size() + PINNED_GAP * Math.max(0, pinned.size() - 1);
+    Window window = MinecraftClient.getInstance().getWindow();
+    return new Bounds(
+        (window.getScaledWidth() - length) / 2,
+        window.getScaledHeight() / 2 + o.pinnedOffsetY - size / 2,
+        length,
+        size);
+  }
+
+  public @Nullable Slot pinnedSlotAt(List<Slot> pinned, double px, double py) {
+    Bounds bounds = pinnedBounds(pinned);
+    if (pinned.isEmpty() || !bounds.contains(px, py)) {
+      return null;
+    }
+    int size = Math.max(1, PotentiaConfig.get().pinnedSize);
+    int index = (int) ((px - bounds.x()) / (size + PINNED_GAP));
+    boolean onIcon = px - bounds.x() - index * (size + PINNED_GAP) < size;
+    return onIcon && index < pinned.size() ? pinned.get(index) : null;
+  }
+
+  private static List<Slot> allSlots() {
+    ClassInfo playerClass = AbilityTracker.currentClass();
     List<Slot> slots = new ArrayList<>();
     for (AbilityInfo info : AbilityTracker.ordered(playerClass)) {
-      Slot slot =
-          new Slot(
-              info,
-              AbilityTracker.ability(info.name()),
-              AbilityTracker.owner(info, playerClass),
-              AbilityTracker.orderId(info, playerClass),
-              playerClass.abilities().indexOf(info));
-      if (isVisible(slot, true, showAll)) {
-        slots.add(slot);
-      }
+      slots.add(new Slot(
+          info,
+          AbilityTracker.ability(info.name()),
+          AbilityTracker.owner(info, playerClass),
+          AbilityTracker.orderId(info, playerClass),
+          playerClass.abilities().indexOf(info)));
     }
     return slots;
   }
@@ -184,17 +221,27 @@ public final class AbilityBar {
       if (slots.isEmpty() && client.currentScreen instanceof EditScreen) {
         drawPlaceholder(context, client.textRenderer, bounds);
       }
-      if (slots.isEmpty() && !o.debugOverlay) {
+      alpha = alpha(o, client);
+      if (alpha <= 0.01f) {
         return;
       }
       MatrixStack matrices = context.getMatrices();
       matrices.push();
-      matrices.translate(bounds.x(), bounds.y(), o.inFrontOfChat ? 100 : 0);
+      matrices.translate(0, (1 - alpha) * 8, o.inFrontOfChat ? 100 : 0);
       try {
-        drawSlots(context, client.textRenderer, o, slots);
-        if (o.debugOverlay) {
-          DebugOverlay.draw(context, client.textRenderer, tracker, o, slots);
+        if (!slots.isEmpty() || o.debugOverlay) {
+          matrices.push();
+          matrices.translate(bounds.x(), bounds.y(), 0);
+          int size = iconSize(o);
+          drawSlots(
+              context, client.textRenderer, o, slots, size, o.iconGap, o.horizontal, true,
+              o.cooldownTextScale);
+          if (o.debugOverlay) {
+            DebugOverlay.draw(context, client.textRenderer, tracker, o, slots);
+          }
+          matrices.pop();
         }
+        drawPinned(context, client.textRenderer, o);
       } finally {
         matrices.pop();
         RenderSystem.setShaderColor(1, 1, 1, 1);
@@ -205,10 +252,49 @@ public final class AbilityBar {
     }
   }
 
+  private float alpha(PotentiaConfig o, MinecraftClient client) {
+    if (!o.fadeWhenIdle
+        || client.currentScreen instanceof ChatScreen
+        || client.currentScreen instanceof EditScreen) {
+      return 1;
+    }
+    long now = System.nanoTime();
+    boolean busy = AbilityTracker.status().silenceRemainingTicks() > 0
+        || allSlots().stream().anyMatch(s -> s.cooldownTicks() > 0 || s.durationTicks() > 0);
+    if (busy) {
+      lastBusyNanos = now;
+    }
+    long idleSince = Math.max(lastBusyNanos, tracker.lastActivityNanos());
+    float idle = (now - idleSince) / 1e9f - o.fadeAfterSeconds;
+    return Math.max(0, Math.min(1, 1 - idle));
+  }
+
+  private void drawPinned(DrawContext context, TextRenderer font, PotentiaConfig o) {
+    List<Slot> pinned = pinnedSlots();
+    if (pinned.isEmpty()) {
+      return;
+    }
+    Bounds bounds = pinnedBounds(pinned);
+    MatrixStack matrices = context.getMatrices();
+    matrices.push();
+    matrices.translate(bounds.x(), bounds.y(), 0);
+    drawSlots(
+        context, font, o, pinned, bounds.height(), PINNED_GAP, true, false,
+        o.pinnedCooldownTextScale);
+    matrices.pop();
+  }
+
   private void drawSlots(
-      DrawContext context, TextRenderer font, PotentiaConfig o, List<Slot> slots) {
-    int size = iconSize(o);
-    int step = size + o.iconGap;
+      DrawContext context,
+      TextRenderer font,
+      PotentiaConfig o,
+      List<Slot> slots,
+      int size,
+      int gap,
+      boolean horizontal,
+      boolean applyVisibility,
+      float textScale) {
+    int step = size + gap;
     boolean ascending = o.ascendingRenderOrder;
     boolean showAll = showsEverything();
     int textColor = 0xFF000000 | o.textColor.getRGB() & 0xFFFFFF;
@@ -223,18 +309,19 @@ public final class AbilityBar {
       for (int i = 0; i < slots.size(); i++) {
         int index = ascending ? i : slots.size() - 1 - i;
         Slot slot = slots.get(index);
-        if (!isVisible(slot, false, showAll)) {
+        if (applyVisibility && !isVisible(slot, false, showAll)) {
           continue;
         }
-        int x = o.horizontal ? index * step : 0;
-        int y = o.horizontal ? 0 : index * step;
-        RenderSystem.setShaderColor(1, 1, 1, 1);
+        int x = horizontal ? index * step : 0;
+        int y = horizontal ? 0 : index * step;
+        RenderSystem.setShaderColor(1, 1, 1, alpha);
         RenderSystem.enableBlend();
         RenderSystem.defaultBlendFunc();
         if (layer == 0) {
           drawIcon(context, o, slot, x, y, size, silence, silenceFraction, now);
         } else {
-          drawNumbers(context, font, o, slot, x, y, size, silence, textColor);
+          drawNumbers(
+              context, font, o, slot, x, y, size, horizontal, textScale, silence, textColor, now);
         }
       }
     }
@@ -272,7 +359,11 @@ public final class AbilityBar {
     boolean full = slot.hasCharges() && slot.charges() == slot.info().maxCharges();
     Optional<String> mode = slot.ability() == null ? Optional.empty() : slot.ability().mode();
     Sprite icon = AbilityIcons.icon(slot.owner(), slot.name(), mode, full);
+    if (o.grayOnCooldown && slot.cooldownTicks() > 0) {
+      RenderSystem.setShaderColor(0.5f, 0.5f, 0.5f, alpha);
+    }
     Draw.sprite(context, icon, sx, sy, scaled, scaled);
+    RenderSystem.setShaderColor(1, 1, 1, alpha);
 
     int fullCooldown = slot.info().cooldownTicks();
     if (fullCooldown > 0) {
@@ -287,12 +378,13 @@ public final class AbilityBar {
       }
     }
     if (o.readyFlashIntensity > 0 && anim < 8) {
-      RenderSystem.setShaderColor(1, 1, 1, o.readyFlashIntensity * (1 - anim / 8));
+      RenderSystem.setShaderColor(1, 1, 1, alpha * o.readyFlashIntensity * (1 - anim / 8));
       Draw.sprite(context, AbilityIcons.shared("off_cooldown"), sx, sy, scaled, scaled);
-      RenderSystem.setShaderColor(1, 1, 1, 1);
+      RenderSystem.setShaderColor(1, 1, 1, alpha);
     }
 
-    Draw.sprite(context, AbilityIcons.border(slot.owner(), silence > 0), sx, sy, scaled, scaled);
+    boolean silenced = silence > 0 || o.silencedBorderOnCooldown && slot.cooldownTicks() > 0;
+    Draw.sprite(context, AbilityIcons.border(slot.owner(), silenced), sx, sy, scaled, scaled);
 
     if (durationFraction > 0 && o.durationMode == DurationMode.BAR) {
       drawDurationBar(context, o, sx, sy, size, durationFraction, slot.owner());
@@ -350,7 +442,7 @@ public final class AbilityBar {
         * referenceWidth;
   }
 
-  private static void drawNumbers(
+  private void drawNumbers(
       DrawContext context,
       TextRenderer font,
       PotentiaConfig o,
@@ -358,24 +450,23 @@ public final class AbilityBar {
       int x,
       int y,
       int size,
+      boolean horizontal,
+      float textScale,
       int silence,
-      int colour) {
+      int colour,
+      long now) {
     int cooldown = slot.cooldownTicks();
     if ((cooldown > 0 || silence > 0) && o.showCooldownText) {
       String time = formatTicks(Math.max(cooldown, silence), o.tenthsBelowSeconds);
-      int width = font.getWidth(time);
+      float scale = textScale;
+      float width = font.getWidth(time) * scale;
+      float height = font.fontHeight * scale;
       if (o.cooldownTextPosition == TextPosition.CENTER) {
-        int left = x + (size - width) / 2;
-        int top = y + (size - font.fontHeight) / 2 + 1;
-        Draw.outlinedText(context, font, time, left, top, colour);
+        float left = x + (size - width) / 2;
+        drawText(context, font, time, left, y + (size - height) / 2 + scale, scale, colour, true);
       } else {
-        Draw.outlinedText(
-            context,
-            font,
-            time,
-            x + size - o.textOffset - width,
-            y + size - o.textOffset - font.fontHeight,
-            colour);
+        float left = x + size - o.textOffset - width;
+        drawText(context, font, time, left, y + size - o.textOffset - height, scale, colour, true);
       }
     }
     if (slot.hasCharges()) {
@@ -383,31 +474,58 @@ public final class AbilityBar {
       Draw.outlinedText(context, font, charges, x + o.textOffset, y + o.textOffset, colour);
     }
     if (o.showDurationText && slot.durationTicks() > 0) {
-      drawDurationText(context, font, o, slot.durationTicks(), x, y, size, colour);
+      String text = String.format(Locale.ROOT, "%.1f", slot.durationTicks() / 20f);
+      float scale = o.durationTextScale;
+      float width = font.getWidth(text) * scale;
+      float height = font.fontHeight * scale;
+      DurationTextPosition side = o.durationTextPosition != DurationTextPosition.AUTO
+          ? o.durationTextPosition
+          : horizontal ? DurationTextPosition.ABOVE : DurationTextPosition.LEFT;
+      float left = switch (side) {
+        case LEFT -> x - width - 2;
+        case RIGHT -> x + size + 2;
+        default -> x + (size - width) / 2;
+      };
+      float top = switch (side) {
+        case ABOVE -> y - height - 1;
+        case BELOW -> y + size + 1;
+        default -> y + (size - height) / 2;
+      };
+      drawText(context, font, text, left, top, scale, colour, false);
+    }
+    AbilityTracker.State state = tracker.find(slot.name());
+    if (o.reductionPopups && state != null) {
+      float t = (now - state.reducedAtNanos) / 1.5e9f;
+      if (t >= 0 && t < 1) {
+        String text = String.format(Locale.ROOT, "-%.1fs", state.reducedTicks / 20f);
+        float left = x + (size - font.getWidth(text)) / 2f;
+        float top = y - font.fontHeight - 2 - t * 10;
+        int popupColour = 0xFF000000 | o.reductionPopupColor.getRGB() & 0xFFFFFF;
+        RenderSystem.setShaderColor(1, 1, 1, alpha * (1 - t));
+        drawText(context, font, text, left, top, 1, popupColour, true);
+        RenderSystem.setShaderColor(1, 1, 1, alpha);
+      }
     }
   }
 
-  private static void drawDurationText(
+  private static void drawText(
       DrawContext context,
       TextRenderer font,
-      PotentiaConfig o,
-      int ticks,
-      int x,
-      int y,
-      int size,
-      int colour) {
-    String text = String.format(Locale.ROOT, "%.1f", ticks / 20f);
-    float width = font.getWidth(text) * 0.5f;
-    float height = font.fontHeight * 0.5f;
+      String text,
+      float left,
+      float top,
+      float scale,
+      int colour,
+      boolean outlined) {
     MatrixStack matrices = context.getMatrices();
     matrices.push();
-    if (o.horizontal) {
-      matrices.translate(x + (size - width) / 2, y - height - 1, 0);
+    matrices.translate(left, top, 0);
+    matrices.scale(scale, scale, 1);
+    if (outlined) {
+      Draw.outlinedText(context, font, text, 0, 0, colour);
     } else {
-      matrices.translate(x - width - 2, y + (size - height) / 2, 0);
+      context.drawText(font, text, 0, 0, colour, true);
     }
-    matrices.scale(0.5f, 0.5f, 1);
-    context.drawText(font, text, 0, 0, colour, true);
     matrices.pop();
   }
 

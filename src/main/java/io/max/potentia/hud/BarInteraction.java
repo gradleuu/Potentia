@@ -11,6 +11,8 @@ import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.ChatScreen;
 import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.text.Text;
+import net.minecraft.util.Formatting;
+import org.jetbrains.annotations.Nullable;
 
 public final class BarInteraction {
   private final AbilityBar bar;
@@ -40,11 +42,23 @@ public final class BarInteraction {
   }
 
   private boolean mouseClicked(double x, double y, int button) {
-    if (button != 0 || !PotentiaConfig.get().enabled) {
+    if (button > 1 || !PotentiaConfig.get().enabled) {
       return false;
     }
     List<Slot> slots = bar.slots();
     Bounds bounds = bar.bounds(slots);
+    if (button == 1) {
+      Slot slot = hovered(slots, bounds, x, y);
+      if (slot == null) {
+        return false;
+      }
+      List<String> pinned = PotentiaConfig.get().pinned;
+      if (!pinned.remove(slot.orderId())) {
+        pinned.add(slot.orderId());
+      }
+      PotentiaConfig.save();
+      return true;
+    }
     if (!bounds.contains(x, y)) {
       return false;
     }
@@ -90,12 +104,23 @@ public final class BarInteraction {
       reorder(mouseX, mouseY);
     } else if (PotentiaConfig.get().tooltips) {
       List<Slot> slots = bar.slots();
-      Slot slot = bar.slotAt(slots, bar.bounds(slots), mouseX, mouseY);
+      Slot slot = hovered(slots, bar.bounds(slots), mouseX, mouseY);
       if (slot != null) {
+        boolean pinned = PotentiaConfig.get().pinned.contains(slot.orderId());
+        Text hint = Text.translatable(pinned ? "potentia.pin.remove" : "potentia.pin.add")
+            .formatted(Formatting.GRAY);
         context.drawTooltip(
-            MinecraftClient.getInstance().textRenderer, Text.literal(slot.name()), mouseX, mouseY);
+            MinecraftClient.getInstance().textRenderer,
+            List.of(Text.literal(slot.name()), hint),
+            mouseX,
+            mouseY);
       }
     }
+  }
+
+  private @Nullable Slot hovered(List<Slot> slots, Bounds bounds, double x, double y) {
+    Slot slot = bar.slotAt(slots, bounds, x, y);
+    return slot != null ? slot : bar.pinnedSlotAt(bar.pinnedSlots(), x, y);
   }
 
   private void move(int mouseX, int mouseY) {
