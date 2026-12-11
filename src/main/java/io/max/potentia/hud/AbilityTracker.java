@@ -124,10 +124,13 @@ public final class AbilityTracker {
 
   private void playReadySound(String name) {
     PotentiaConfig config = PotentiaConfig.get();
-    if (!config.enabled || config.readySoundVolume <= 0) {
+    ClassInfo playerClass = currentClass();
+    boolean hidden = playerClass.abilities().stream()
+        .anyMatch(i -> i.name().equals(name) && config.hidden.contains(orderId(i, playerClass)));
+    if (!config.enabled || config.readySoundVolume <= 0 || hidden) {
       return;
     }
-    List<String> names = ordered(currentClass()).stream().map(AbilityInfo::name).toList();
+    List<String> names = ordered(playerClass).stream().map(AbilityInfo::name).toList();
     int index = Math.max(0, names.indexOf(name));
     float min = config.readySoundPitchMin;
     float max = config.readySoundPitchMax;

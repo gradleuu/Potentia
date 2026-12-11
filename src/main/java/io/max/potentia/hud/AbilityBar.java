@@ -12,6 +12,7 @@ import io.max.potentia.config.PotentiaConfig.DurationBarSide;
 import io.max.potentia.config.PotentiaConfig.DurationMode;
 import io.max.potentia.config.PotentiaConfig.DurationTextPosition;
 import io.max.potentia.config.PotentiaConfig.TextPosition;
+import java.awt.Color;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -30,7 +31,18 @@ import org.jetbrains.annotations.Nullable;
 public final class AbilityBar {
   static final long TICK_NANOS = 50_000_000L;
   private static final int PLACEHOLDER_ICONS = 3;
-  private static final int PINNED_GAP = 2;
+  private static final int ROW_GAP = 2;
+  private static final int HIDDEN_TOP = 44;
+  private static final int HIDDEN_SIZE = 16;
+
+  public enum Group {
+    MAIN,
+    UTILITY,
+    PINNED,
+    HIDDEN
+  }
+
+  private record Layout(int size, int gap, boolean horizontal, HudPosition position) {}
 
   public record Slot(
       AbilityInfo info, @Nullable Ability ability, String owner, String orderId, int packetIndex) {
@@ -75,40 +87,63 @@ public final class AbilityBar {
     this.tracker = tracker;
   }
 
-  public List<Slot> slots() {
-    boolean showAll = showsEverything();
-    List<String> pinned = PotentiaConfig.get().pinned;
-    return allSlots().stream()
-        .filter(slot -> !pinned.contains(slot.orderId()) && isVisible(slot, true, showAll))
-        .toList();
-  }
-
-  public List<Slot> pinnedSlots() {
-    List<String> pinned = PotentiaConfig.get().pinned;
-    return allSlots().stream().filter(slot -> pinned.contains(slot.orderId())).toList();
-  }
-
-  public Bounds pinnedBounds(List<Slot> pinned) {
+  public static Group group(String orderId) {
     PotentiaConfig o = PotentiaConfig.get();
-    int size = Math.max(1, o.pinnedSize);
-    int length = size * pinned.size() + PINNED_GAP * Math.max(0, pinned.size() - 1);
-    Window window = MinecraftClient.getInstance().getWindow();
-    return new Bounds(
-        (window.getScaledWidth() - length) / 2,
-        window.getScaledHeight() / 2 + o.pinnedOffsetY - size / 2,
-        length,
-        size);
+    if (o.pinned.contains(orderId)) {
+      return Group.PINNED;
+    }
+    if (o.hidden.contains(orderId)) {
+      return Group.HIDDEN;
+    }
+    return o.utility.contains(orderId) ? Group.UTILITY : Group.MAIN;
   }
 
-  public @Nullable Slot pinnedSlotAt(List<Slot> pinned, double px, double py) {
-    Bounds bounds = pinnedBounds(pinned);
-    if (pinned.isEmpty() || !bounds.contains(px, py)) {
+  public static void setGroup(String orderId, Group group) {
+    PotentiaConfig o = PotentiaConfig.get();
+    o.pinned.remove(orderId);
+    o.hidden.remove(orderId);
+    o.utility.remove(orderId);
+    switch (group) {
+      case PINNED -> o.pinned.add(orderId);
+      case HIDDEN -> o.hidden.add(orderId);
+      case UTILITY -> o.utility.add(orderId);
+      case MAIN -> {}
+    }
+  }
+
+  public List<Slot> members(Group group) {
+    return allSlots().stream().filter(slot -> group(slot.orderId()) == group).toList();
+  }
+
+  public List<Slot> slots(Group bar) {
+    boolean showAll = showsEverything();
+    return members(bar).stream().filter(slot -> isVisible(slot, true, showAll)).toList();
+  }
+
+  public Bounds rowBounds(Group row, List<Slot> slots) {
+    PotentiaConfig o = PotentiaConfig.get();
+    int size = rowSize(row);
+    int length = size * slots.size() + ROW_GAP * Math.max(0, slots.size() - 1);
+    Window window = MinecraftClient.getInstance().getWindow();
+    int top = row == Group.PINNED
+        ? window.getScaledHeight() / 2 + o.pinnedOffsetY - size / 2
+        : HIDDEN_TOP;
+    return new Bounds((window.getScaledWidth() - length) / 2, top, length, size);
+  }
+
+  public @Nullable Slot rowSlotAt(Group row, List<Slot> slots, double px, double py) {
+    Bounds bounds = rowBounds(row, slots);
+    if (slots.isEmpty() || !bounds.contains(px, py)) {
       return null;
     }
-    int size = Math.max(1, PotentiaConfig.get().pinnedSize);
-    int index = (int) ((px - bounds.x()) / (size + PINNED_GAP));
-    boolean onIcon = px - bounds.x() - index * (size + PINNED_GAP) < size;
-    return onIcon && index < pinned.size() ? pinned.get(index) : null;
+    int size = rowSize(row);
+    int index = (int) ((px - bounds.x()) / (size + ROW_GAP));
+    boolean onIcon = px - bounds.x() - index * (size + ROW_GAP) < size;
+    return onIcon && index < slots.size() ? slots.get(index) : null;
+  }
+
+  private static int rowSize(Group row) {
+    return row == Group.PINNED ? Math.max(1, PotentiaConfig.get().pinnedSize) : HIDDEN_SIZE;
   }
 
   private static List<Slot> allSlots() {
@@ -144,49 +179,50 @@ public final class AbilityBar {
     return reordering != null || MinecraftClient.getInstance().currentScreen instanceof EditScreen;
   }
 
-  public Bounds bounds(List<Slot> slots) {
+  private static Layout layout(Group bar) {
     PotentiaConfig o = PotentiaConfig.get();
-    int size = iconSize(o);
-    int length = length(slots.isEmpty() ? PLACEHOLDER_ICONS : slots.size(), o);
-    int width = o.horizontal ? length : size;
-    int height = o.horizontal ? size : length;
-    MinecraftClient client = MinecraftClient.getInstance();
-    HudPosition position = o.position();
+    return bar == Group.UTILITY
+        ? new Layout(
+            Math.max(1, o.utilityIconSize), o.iconGap, o.utilityHorizontal, o.utilityPosition)
+        : new Layout(iconSize(o), o.iconGap, o.horizontal, o.position());
+  }
+
+  public Bounds bounds(Group bar, List<Slot> slots) {
+    Layout l = layout(bar);
+    int count = slots.isEmpty() ? PLACEHOLDER_ICONS : slots.size();
+    int length = l.size() * count + l.gap() * Math.max(0, count - 1);
+    int width = l.horizontal() ? length : l.size();
+    int height = l.horizontal() ? l.size() : length;
+    Window window = MinecraftClient.getInstance().getWindow();
     return new Bounds(
-        position.left(client.getWindow().getScaledWidth(), width),
-        position.top(client.getWindow().getScaledHeight(), height),
+        l.position().left(window.getScaledWidth(), width),
+        l.position().top(window.getScaledHeight(), height),
         width,
         height);
   }
 
-  public int closestIndex(int count, double relX, double relY) {
-    PotentiaConfig o = PotentiaConfig.get();
-    int step = iconSize(o) + o.iconGap;
-    double along = o.horizontal ? relX : relY;
-    int index = (int) Math.floor((along + o.iconGap / 2.0) / step);
+  public int closestIndex(Group bar, int count, double relX, double relY) {
+    Layout l = layout(bar);
+    double along = l.horizontal() ? relX : relY;
+    int index = (int) Math.floor((along + l.gap() / 2.0) / (l.size() + l.gap()));
     return Math.max(0, Math.min(count - 1, index));
   }
 
-  public @Nullable Slot slotAt(List<Slot> slots, Bounds bounds, double px, double py) {
+  public @Nullable Slot slotAt(Group bar, List<Slot> slots, Bounds bounds, double px, double py) {
     if (slots.isEmpty() || !bounds.contains(px, py)) {
       return null;
     }
-    PotentiaConfig o = PotentiaConfig.get();
-    int size = iconSize(o);
-    int index = closestIndex(slots.size(), px - bounds.x(), py - bounds.y());
-    int start = index * (size + o.iconGap);
-    double along = o.horizontal ? px - bounds.x() : py - bounds.y();
+    Layout l = layout(bar);
+    int index = closestIndex(bar, slots.size(), px - bounds.x(), py - bounds.y());
+    int start = index * (l.size() + l.gap());
+    double along = l.horizontal() ? px - bounds.x() : py - bounds.y();
     Slot slot = slots.get(index);
-    boolean onIcon = along >= start && along < start + size;
+    boolean onIcon = along >= start && along < start + l.size();
     return onIcon && isVisible(slot, false, showsEverything()) ? slot : null;
   }
 
   static int iconSize(PotentiaConfig o) {
     return Math.max(1, o.iconSize);
-  }
-
-  static int length(int count, PotentiaConfig o) {
-    return iconSize(o) * count + o.iconGap * Math.max(0, count - 1);
   }
 
   void startReorder(String orderId) {
@@ -216,12 +252,21 @@ public final class AbilityBar {
       return;
     }
     try {
-      List<Slot> slots = slots();
-      Bounds bounds = bounds(slots);
-      if (slots.isEmpty() && client.currentScreen instanceof EditScreen) {
-        drawPlaceholder(context, client.textRenderer, bounds);
-      }
       alpha = alpha(o, client);
+      boolean editing = client.currentScreen instanceof EditScreen;
+      TextRenderer font = client.textRenderer;
+      List<Slot> main = slots(Group.MAIN);
+      List<Slot> utility = slots(Group.UTILITY);
+      Bounds mainBounds = bounds(Group.MAIN, main);
+      Bounds utilityBounds = bounds(Group.UTILITY, utility);
+      if (editing || reordering != null) {
+        if (main.isEmpty()) {
+          drawPlaceholder(context, font, mainBounds, "potentia.edit.placeholder");
+        }
+        if (utility.isEmpty()) {
+          drawPlaceholder(context, font, utilityBounds, "potentia.edit.placeholder.utility");
+        }
+      }
       if (alpha <= 0.01f) {
         return;
       }
@@ -229,19 +274,15 @@ public final class AbilityBar {
       matrices.push();
       matrices.translate(0, (1 - alpha) * 8, o.inFrontOfChat ? 100 : 0);
       try {
-        if (!slots.isEmpty() || o.debugOverlay) {
-          matrices.push();
-          matrices.translate(bounds.x(), bounds.y(), 0);
-          int size = iconSize(o);
-          drawSlots(
-              context, client.textRenderer, o, slots, size, o.iconGap, o.horizontal, true,
-              o.cooldownTextScale);
-          if (o.debugOverlay) {
-            DebugOverlay.draw(context, client.textRenderer, tracker, o, slots);
-          }
-          matrices.pop();
+        drawBar(context, font, o, Group.MAIN, main, mainBounds);
+        drawBar(context, font, o, Group.UTILITY, utility, utilityBounds);
+        drawRow(context, font, o, Group.PINNED, o.pinnedCooldownTextScale);
+        if (editing) {
+          drawHidden(context, font, o);
         }
-        drawPinned(context, client.textRenderer, o);
+        if (o.durationMode == DurationMode.CROSSHAIR) {
+          drawTimers(context, font, o, client.getWindow());
+        }
       } finally {
         matrices.pop();
         RenderSystem.setShaderColor(1, 1, 1, 1);
@@ -269,19 +310,84 @@ public final class AbilityBar {
     return Math.max(0, Math.min(1, 1 - idle));
   }
 
-  private void drawPinned(DrawContext context, TextRenderer font, PotentiaConfig o) {
-    List<Slot> pinned = pinnedSlots();
-    if (pinned.isEmpty()) {
+  private void drawBar(
+      DrawContext context,
+      TextRenderer font,
+      PotentiaConfig o,
+      Group bar,
+      List<Slot> slots,
+      Bounds bounds) {
+    boolean debug = bar == Group.MAIN && o.debugOverlay;
+    if (slots.isEmpty() && !debug) {
       return;
     }
-    Bounds bounds = pinnedBounds(pinned);
+    Layout l = layout(bar);
     MatrixStack matrices = context.getMatrices();
     matrices.push();
     matrices.translate(bounds.x(), bounds.y(), 0);
     drawSlots(
-        context, font, o, pinned, bounds.height(), PINNED_GAP, true, false,
-        o.pinnedCooldownTextScale);
+        context, font, o, slots, l.size(), l.gap(), l.horizontal(), true, o.cooldownTextScale);
+    if (debug) {
+      DebugOverlay.draw(context, font, tracker, o, slots);
+    }
     matrices.pop();
+  }
+
+  private void drawRow(
+      DrawContext context, TextRenderer font, PotentiaConfig o, Group row, float textScale) {
+    List<Slot> slots = members(row);
+    if (slots.isEmpty()) {
+      return;
+    }
+    Bounds bounds = rowBounds(row, slots);
+    MatrixStack matrices = context.getMatrices();
+    matrices.push();
+    matrices.translate(bounds.x(), bounds.y(), 0);
+    drawSlots(context, font, o, slots, bounds.height(), ROW_GAP, true, false, textScale);
+    matrices.pop();
+  }
+
+  private void drawHidden(DrawContext context, TextRenderer font, PotentiaConfig o) {
+    if (members(Group.HIDDEN).isEmpty()) {
+      return;
+    }
+    context.drawCenteredTextWithShadow(
+        font,
+        Text.translatable("potentia.edit.hidden"),
+        context.getScaledWindowWidth() / 2,
+        HIDDEN_TOP - font.fontHeight - 2,
+        0xFFAAAAAA);
+    drawRow(context, font, o, Group.HIDDEN, 0.5f);
+  }
+
+  private void drawTimers(DrawContext context, TextRenderer font, PotentiaConfig o, Window window) {
+    List<Slot> active = allSlots().stream()
+        .filter(slot -> slot.durationTicks() > 0 && group(slot.orderId()) != Group.HIDDEN)
+        .toList();
+    if (active.isEmpty()) {
+      return;
+    }
+    float width = Math.max(1, o.timerBarWidth);
+    float height = Math.max(font.fontHeight + 2, width / 8);
+    float left = window.getScaledWidth() / 2f - o.timerOffsetX - width;
+    float top = window.getScaledHeight() / 2f - (active.size() * (height + ROW_GAP) - ROW_GAP) / 2f;
+    int base = argb(o.textColor);
+    RenderSystem.setShaderColor(1, 1, 1, alpha);
+    RenderSystem.enableBlend();
+    RenderSystem.defaultBlendFunc();
+    for (int i = 0; i < active.size(); i++) {
+      Slot slot = active.get(i);
+      float y = top + i * (height + ROW_GAP);
+      float fraction = durationFraction(slot);
+      drawBarSprites(context, slot.owner(), left, y, width, height, fraction > 0 ? fraction : 1);
+      String time = seconds(slot.durationTicks());
+      float textTop = y + (height - font.fontHeight) / 2 + 1;
+      float timeLeft = left + width - 3 - font.getWidth(time);
+      int colour = timerColour(o, slot.durationTicks(), base);
+      drawText(context, font, time, timeLeft, textTop, 1, colour, true);
+      String name = font.trimToWidth(slot.name(), Math.max(0, (int) (timeLeft - left) - 6));
+      drawText(context, font, name, left + 3, textTop, 1, base, true);
+    }
   }
 
   private void drawSlots(
@@ -297,7 +403,7 @@ public final class AbilityBar {
     int step = size + gap;
     boolean ascending = o.ascendingRenderOrder;
     boolean showAll = showsEverything();
-    int textColor = 0xFF000000 | o.textColor.getRGB() & 0xFFFFFF;
+    int textColor = argb(o.textColor);
     PlayerStatus status = AbilityTracker.status();
     int silence = status.silenceRemainingTicks();
     int initialSilence = status.initialSilenceTicks();
@@ -318,7 +424,7 @@ public final class AbilityBar {
         RenderSystem.enableBlend();
         RenderSystem.defaultBlendFunc();
         if (layer == 0) {
-          drawIcon(context, o, slot, x, y, size, silence, silenceFraction, now);
+          drawIcon(context, o, slot, x, y, size, horizontal, silence, silenceFraction, now);
         } else {
           drawNumbers(
               context, font, o, slot, x, y, size, horizontal, textScale, silence, textColor, now);
@@ -334,6 +440,7 @@ public final class AbilityBar {
       int x,
       int y,
       int size,
+      boolean barHorizontal,
       int silence,
       float silenceFraction,
       long now) {
@@ -356,9 +463,7 @@ public final class AbilityBar {
           context, sx + centre, sy + centre, size / 2f, thickness, durationFraction, colour);
     }
 
-    boolean full = slot.hasCharges() && slot.charges() == slot.info().maxCharges();
-    Optional<String> mode = slot.ability() == null ? Optional.empty() : slot.ability().mode();
-    Sprite icon = AbilityIcons.icon(slot.owner(), slot.name(), mode, full);
+    Sprite icon = icon(slot);
     if (o.grayOnCooldown && slot.cooldownTicks() > 0) {
       RenderSystem.setShaderColor(0.5f, 0.5f, 0.5f, alpha);
     }
@@ -387,8 +492,14 @@ public final class AbilityBar {
     Draw.sprite(context, AbilityIcons.border(slot.owner(), silenced), sx, sy, scaled, scaled);
 
     if (durationFraction > 0 && o.durationMode == DurationMode.BAR) {
-      drawDurationBar(context, o, sx, sy, size, durationFraction, slot.owner());
+      drawDurationBar(context, o, sx, sy, size, barHorizontal, durationFraction, slot.owner());
     }
+  }
+
+  private static Sprite icon(Slot slot) {
+    boolean full = slot.hasCharges() && slot.charges() == slot.info().maxCharges();
+    Optional<String> mode = slot.ability() == null ? Optional.empty() : slot.ability().mode();
+    return AbilityIcons.icon(slot.owner(), slot.name(), mode, full);
   }
 
   private static float durationFraction(Slot slot) {
@@ -405,19 +516,14 @@ public final class AbilityBar {
       float originX,
       float originY,
       int size,
+      boolean barHorizontal,
       float fraction,
       String owner) {
-    Sprite background = AbilityIcons.durationBar(owner, "background");
-    Sprite bar = AbilityIcons.durationBar(owner, "full");
-    Sprite overlay = AbilityIcons.durationBar(owner, "overlay");
-    if (background == null || bar == null || overlay == null) {
-      return;
-    }
     float unit = size / 32f;
     float barHeight = 8 * unit;
     boolean horizontal =
         o.durationBarSide == DurationBarSide.FOLLOW
-            ? o.horizontal
+            ? barHorizontal
             : o.durationBarSide == DurationBarSide.HORIZONTAL;
     MatrixStack matrices = context.getMatrices();
     matrices.push();
@@ -427,13 +533,31 @@ public final class AbilityBar {
     }
     matrices.translate(
         unit * o.durationBarOffsetX, unit * o.durationBarOffsetY - barHeight / 2f, 0);
-    float backgroundWidth = size;
-    float barWidth = widthLike(bar, background, backgroundWidth);
-    float overlayWidth = widthLike(overlay, background, backgroundWidth);
-    Draw.sprite(context, background, -backgroundWidth / 2, 0, backgroundWidth, barHeight);
-    Draw.partialSprite(context, bar, -barWidth / 2, 0, barWidth, barHeight, 0, 0, fraction, 1);
-    Draw.sprite(context, overlay, -overlayWidth / 2, 0, overlayWidth, barHeight);
+    drawBarSprites(context, owner, -size / 2f, 0, size, barHeight, fraction);
     matrices.pop();
+  }
+
+  private static void drawBarSprites(
+      DrawContext context,
+      String owner,
+      float left,
+      float top,
+      float width,
+      float height,
+      float fraction) {
+    Sprite background = AbilityIcons.durationBar(owner, "background");
+    Sprite bar = AbilityIcons.durationBar(owner, "full");
+    Sprite overlay = AbilityIcons.durationBar(owner, "overlay");
+    if (background == null || bar == null || overlay == null) {
+      return;
+    }
+    float centre = left + width / 2;
+    float barWidth = widthLike(bar, background, width);
+    float overlayWidth = widthLike(overlay, background, width);
+    Draw.sprite(context, background, left, top, width, height);
+    float barLeft = centre - barWidth / 2;
+    Draw.partialSprite(context, bar, barLeft, top, barWidth, height, 0, 0, fraction, 1);
+    Draw.sprite(context, overlay, centre - overlayWidth / 2, top, overlayWidth, height);
   }
 
   private static float widthLike(Sprite sprite, Sprite reference, float referenceWidth) {
@@ -457,16 +581,20 @@ public final class AbilityBar {
       long now) {
     int cooldown = slot.cooldownTicks();
     if ((cooldown > 0 || silence > 0) && o.showCooldownText) {
-      String time = formatTicks(Math.max(cooldown, silence), o.tenthsBelowSeconds);
+      int ticks = Math.max(cooldown, silence);
+      String time = formatTicks(ticks, o.tenthsBelowSeconds);
+      int timeColour = timerColour(o, ticks, colour);
       float scale = textScale;
       float width = font.getWidth(time) * scale;
       float height = font.fontHeight * scale;
       if (o.cooldownTextPosition == TextPosition.CENTER) {
         float left = x + (size - width) / 2;
-        drawText(context, font, time, left, y + (size - height) / 2 + scale, scale, colour, true);
+        float top = y + (size - height) / 2 + scale;
+        drawText(context, font, time, left, top, scale, timeColour, true);
       } else {
         float left = x + size - o.textOffset - width;
-        drawText(context, font, time, left, y + size - o.textOffset - height, scale, colour, true);
+        float top = y + size - o.textOffset - height;
+        drawText(context, font, time, left, top, scale, timeColour, true);
       }
     }
     if (slot.hasCharges()) {
@@ -474,7 +602,7 @@ public final class AbilityBar {
       Draw.outlinedText(context, font, charges, x + o.textOffset, y + o.textOffset, colour);
     }
     if (o.showDurationText && slot.durationTicks() > 0) {
-      String text = String.format(Locale.ROOT, "%.1f", slot.durationTicks() / 20f);
+      String text = seconds(slot.durationTicks());
       float scale = o.durationTextScale;
       float width = font.getWidth(text) * scale;
       float height = font.fontHeight * scale;
@@ -491,7 +619,8 @@ public final class AbilityBar {
         case BELOW -> y + size + 1;
         default -> y + (size - height) / 2;
       };
-      drawText(context, font, text, left, top, scale, colour, false);
+      int durationColour = timerColour(o, slot.durationTicks(), colour);
+      drawText(context, font, text, left, top, scale, durationColour, false);
     }
     AbilityTracker.State state = tracker.find(slot.name());
     if (o.reductionPopups && state != null) {
@@ -500,12 +629,45 @@ public final class AbilityBar {
         String text = String.format(Locale.ROOT, "-%.1fs", state.reducedTicks / 20f);
         float left = x + (size - font.getWidth(text)) / 2f;
         float top = y - font.fontHeight - 2 - t * 10;
-        int popupColour = 0xFF000000 | o.reductionPopupColor.getRGB() & 0xFFFFFF;
+        int popupColour = argb(o.reductionPopupColor);
         RenderSystem.setShaderColor(1, 1, 1, alpha * (1 - t));
         drawText(context, font, text, left, top, 1, popupColour, true);
         RenderSystem.setShaderColor(1, 1, 1, alpha);
       }
     }
+  }
+
+  private static int timerColour(PotentiaConfig o, int ticks, int base) {
+    float seconds = ticks / 20f;
+    if (!o.colorTimers || seconds >= o.timerFadeStartSeconds) {
+      return base;
+    }
+    int end = argb(o.timerEndColor);
+    float span = o.timerFadeStartSeconds - o.timerFadeEndSeconds;
+    if (seconds <= o.timerFadeEndSeconds || span <= 0) {
+      return end;
+    }
+    float t = 2 * (o.timerFadeStartSeconds - seconds) / span;
+    int mid = argb(o.timerMidColor);
+    return t < 1 ? blend(base, mid, t) : blend(mid, end, t - 1);
+  }
+
+  private static int blend(int from, int to, float t) {
+    int colour = 0xFF000000;
+    for (int shift = 0; shift < 24; shift += 8) {
+      int a = from >> shift & 0xFF;
+      int b = to >> shift & 0xFF;
+      colour |= Math.round(a + (b - a) * t) << shift;
+    }
+    return colour;
+  }
+
+  private static int argb(Color colour) {
+    return 0xFF000000 | colour.getRGB() & 0xFFFFFF;
+  }
+
+  private static String seconds(int ticks) {
+    return String.format(Locale.ROOT, "%.1f", ticks / 20f);
   }
 
   private static void drawText(
@@ -537,12 +699,13 @@ public final class AbilityBar {
     return String.valueOf((int) Math.ceil(ticks / 20f));
   }
 
-  private static void drawPlaceholder(DrawContext context, TextRenderer font, Bounds b) {
+  private static void drawPlaceholder(
+      DrawContext context, TextRenderer font, Bounds b, String label) {
     context.fill(b.x(), b.y(), b.x() + b.width(), b.y() + b.height(), 0x80000000);
     context.drawBorder(b.x(), b.y(), b.width(), b.height(), 0xFFAAAAAA);
     context.drawCenteredTextWithShadow(
         font,
-        Text.translatable("potentia.edit.placeholder"),
+        Text.translatable(label),
         b.x() + b.width() / 2,
         b.y() + (b.height() - font.fontHeight) / 2,
         0xFFFFFFFF);

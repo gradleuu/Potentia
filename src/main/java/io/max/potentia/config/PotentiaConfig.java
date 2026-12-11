@@ -40,11 +40,13 @@ public class PotentiaConfig {
   private static final String DURATION = "duration";
   private static final String READY = "ready";
   private static final String PINNED = "pinned";
+  private static final String UTILITY = "utility";
 
   public enum DurationMode {
     OFF,
     BAR,
-    CIRCLE
+    CIRCLE,
+    CROSSHAIR
   }
 
   public enum DurationBarSide {
@@ -89,6 +91,16 @@ public class PotentiaConfig {
   @AutoGen(category = BAR)
   @IntSlider(min = -8, max = 32, step = 1)
   public int iconGap = 0;
+
+  @SerialEntry
+  @AutoGen(category = BAR, group = UTILITY)
+  @IntSlider(min = 8, max = 64, step = 1)
+  public int utilityIconSize = 24;
+
+  @SerialEntry
+  @AutoGen(category = BAR, group = UTILITY)
+  @TickBox
+  public boolean utilityHorizontal = true;
 
   @SerialEntry
   @AutoGen(category = BAR)
@@ -172,6 +184,31 @@ public class PotentiaConfig {
 
   @SerialEntry
   @AutoGen(category = DETAILS, group = TEXT)
+  @TickBox
+  public boolean colorTimers = true;
+
+  @SerialEntry
+  @AutoGen(category = DETAILS, group = TEXT)
+  @IntSlider(min = 1, max = 120, step = 1)
+  public int timerFadeStartSeconds = 10;
+
+  @SerialEntry
+  @AutoGen(category = DETAILS, group = TEXT)
+  @ColorField
+  public Color timerMidColor = new Color(0xFFD966);
+
+  @SerialEntry
+  @AutoGen(category = DETAILS, group = TEXT)
+  @IntSlider(min = 1, max = 30, step = 1)
+  public int timerFadeEndSeconds = 3;
+
+  @SerialEntry
+  @AutoGen(category = DETAILS, group = TEXT)
+  @ColorField
+  public Color timerEndColor = new Color(0xFF7777);
+
+  @SerialEntry
+  @AutoGen(category = DETAILS, group = TEXT)
   @IntSlider(min = 0, max = 16, step = 1)
   public int textOffset = 4;
 
@@ -179,6 +216,16 @@ public class PotentiaConfig {
   @AutoGen(category = DETAILS, group = DURATION)
   @EnumCycler
   public DurationMode durationMode = DurationMode.BAR;
+
+  @SerialEntry
+  @AutoGen(category = DETAILS, group = DURATION)
+  @IntSlider(min = 48, max = 240, step = 1)
+  public int timerBarWidth = 96;
+
+  @SerialEntry
+  @AutoGen(category = DETAILS, group = DURATION)
+  @IntSlider(min = 0, max = 200, step = 1)
+  public int timerOffsetX = 16;
 
   @SerialEntry
   @AutoGen(category = DETAILS, group = DURATION)
@@ -288,6 +335,9 @@ public class PotentiaConfig {
   @SerialEntry public float positionAlignY = 1f;
   @SerialEntry public List<String> order = new ArrayList<>();
   @SerialEntry public List<String> pinned = new ArrayList<>();
+  @SerialEntry public List<String> utility = new ArrayList<>();
+  @SerialEntry public List<String> hidden = new ArrayList<>();
+  @SerialEntry public HudPosition utilityPosition = new HudPosition(0.5f, 1, 0, -109, 0.5f, 1);
   @SerialEntry public boolean ummImportOffered = false;
 
   public void applyPreset() {
