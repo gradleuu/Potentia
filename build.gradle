@@ -3,7 +3,7 @@ plugins {
     id 'maven-publish'
 }
 
-version = project.potentia_version
+version = project.mod_version
 group = project.maven_group
 
 base {
@@ -65,7 +65,6 @@ tasks.named('processResources') {
 }
 
 def targetJavaVersion = 17
-
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
     options.release.set(targetJavaVersion)
