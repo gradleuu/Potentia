@@ -1,6 +1,6 @@
 package io.max.potentia.hud;
 
-import io.max.monumentum.api.playerclass.AbilityInfo;
+import io.max.monumentum.api.ability.Ability;
 import io.max.monumentum.api.playerclass.ClassInfo;
 import io.max.potentia.config.PotentiaConfig;
 import java.util.List;
@@ -37,9 +37,9 @@ public final class ActionBarFilter {
         return true;
       }
     }
-    for (AbilityInfo info : playerClass.abilities()) {
+    for (Ability ability : playerClass.abilities()) {
       for (String suffix : PER_ABILITY) {
-        if (startsWithIgnoreCase(text, info.name() + suffix)) {
+        if (startsWithIgnoreCase(text, ability.name() + suffix)) {
           return true;
         }
       }

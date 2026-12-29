@@ -2,9 +2,7 @@ package io.max.potentia.hud;
 
 import io.max.monumentum.api.MonumentumApi;
 import io.max.monumentum.api.ability.Ability;
-import io.max.monumentum.api.ability.AbilityApi;
 import io.max.monumentum.api.ability.AbilityChange.Kind;
-import io.max.monumentum.api.playerclass.AbilityInfo;
 import io.max.monumentum.api.playerclass.ClassApi;
 import io.max.monumentum.api.playerclass.ClassInfo;
 import io.max.monumentum.api.status.PlayerStatus;
@@ -77,22 +75,16 @@ final class DebugOverlay {
   }
 
   private static List<String> lines(Slot slot, AbilityTracker tracker, long now) {
-    AbilityInfo info = slot.info();
     Ability ability = slot.ability();
     AbilityTracker.State state = tracker.find(slot.name());
     List<String> lines = new ArrayList<>();
     lines.add(slot.name());
     lines.add(slot.owner() + " · packet#" + slot.packetIndex());
-    lines.add("cd " + slot.cooldownTicks() + "/" + info.cooldownTicks() + "t");
-    lines.add("ch " + slot.charges() + "/" + info.maxCharges());
-    int initial = ability == null ? 0 : ability.initialDurationTicks();
-    String full =
-        info.durationTicks().isPresent() ? String.valueOf(info.durationTicks().getAsInt()) : "-";
-    lines.add("dur " + slot.durationTicks() + "/" + initial + " (" + full + ")");
-    lines.add("mode " + (ability == null ? "-" : ability.mode().orElse("-")));
-    if (ability == null) {
-      lines.add("no live state");
-    } else if (state != null && state.lastChangeNanos != Long.MIN_VALUE) {
+    lines.add("cd " + ability.remainingCooldownTicks() + "/" + ability.cooldownTicks() + "t");
+    lines.add("ch " + ability.charges() + "/" + ability.maxCharges());
+    lines.add("dur " + ability.remainingDurationTicks() + "/" + ability.durationTicks());
+    lines.add("mode " + ability.mode().orElse("-"));
+    if (state != null && state.lastChangeNanos != Long.MIN_VALUE) {
       lines.add(kinds(state) + " " + age(now - state.lastChangeNanos) + " #" + state.changes);
     }
     return lines;
@@ -109,7 +101,7 @@ final class DebugOverlay {
   private static String header(int shown) {
     ClassInfo playerClass = AbilityTracker.currentClass();
     PlayerStatus status = AbilityTracker.status();
-    return "%s · %d/%d shown · silence %d/%dt · class%s ability%s status%s"
+    return "%s · %d/%d shown · silence %d/%dt · class%s status%s"
         .formatted(
             playerClass.name(),
             shown,
@@ -117,7 +109,6 @@ final class DebugOverlay {
             status.silenceRemainingTicks(),
             status.initialSilenceTicks(),
             provided(ClassApi.class),
-            provided(AbilityApi.class),
             provided(StatusApi.class));
   }
 

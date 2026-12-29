@@ -4,7 +4,6 @@ import static io.max.potentia.Potentia.LOGGER;
 
 import com.mojang.blaze3d.systems.RenderSystem;
 import io.max.monumentum.api.ability.Ability;
-import io.max.monumentum.api.playerclass.AbilityInfo;
 import io.max.monumentum.api.playerclass.ClassInfo;
 import io.max.monumentum.api.status.PlayerStatus;
 import io.max.potentia.config.PotentiaConfig;
@@ -13,10 +12,8 @@ import io.max.potentia.config.PotentiaConfig.DurationMode;
 import io.max.potentia.config.PotentiaConfig.DurationTextPosition;
 import io.max.potentia.config.PotentiaConfig.TextPosition;
 import java.awt.Color;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.Optional;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.font.TextRenderer;
 import net.minecraft.client.gui.DrawContext;
@@ -44,30 +41,13 @@ public final class AbilityBar {
 
   private record Layout(int size, int gap, boolean horizontal, HudPosition position) {}
 
-  public record Slot(
-      AbilityInfo info, @Nullable Ability ability, String owner, String orderId, int packetIndex) {
+  public record Slot(Ability ability, String orderId, int packetIndex) {
     public String name() {
-      return info.name();
+      return ability.name();
     }
 
-    public boolean isPassive() {
-      return info.cooldownTicks() == 0 && info.maxCharges() == 0;
-    }
-
-    public boolean hasCharges() {
-      return info.maxCharges() > 1 || info.maxCharges() == 1 && info.cooldownTicks() <= 0;
-    }
-
-    public int cooldownTicks() {
-      return ability == null ? 0 : ability.remainingCooldownTicks();
-    }
-
-    public int durationTicks() {
-      return ability == null ? 0 : ability.remainingDurationTicks();
-    }
-
-    public int charges() {
-      return ability == null ? info.maxCharges() : ability.charges();
+    public String owner() {
+      return ability.className();
     }
   }
 
@@ -82,6 +62,11 @@ public final class AbilityBar {
   private boolean broken;
   private float alpha = 1;
   private long lastBusyNanos = System.nanoTime();
+
+  // the slots, and what they were made from
+  private List<Slot> allSlots = List.of();
+  private ClassInfo slotsClass = ClassInfo.NONE;
+  private List<String> slotsOrder = List.of();
 
   public AbilityBar(AbilityTracker tracker) {
     this.tracker = tracker;
@@ -146,23 +131,25 @@ public final class AbilityBar {
     return row == Group.PINNED ? Math.max(1, PotentiaConfig.get().pinnedSize) : HIDDEN_SIZE;
   }
 
-  private static List<Slot> allSlots() {
+  /** Only made anew when the server said something or the order changed, not for every frame. */
+  private List<Slot> allSlots() {
     ClassInfo playerClass = AbilityTracker.currentClass();
-    List<Slot> slots = new ArrayList<>();
-    for (AbilityInfo info : AbilityTracker.ordered(playerClass)) {
-      slots.add(new Slot(
-          info,
-          AbilityTracker.ability(info.name()),
-          AbilityTracker.owner(info, playerClass),
-          AbilityTracker.orderId(info, playerClass),
-          playerClass.abilities().indexOf(info)));
+    List<String> order = PotentiaConfig.get().order;
+    if (playerClass != slotsClass || !order.equals(slotsOrder)) {
+      slotsClass = playerClass;
+      slotsOrder = List.copyOf(order);
+      allSlots = AbilityTracker.ordered(playerClass).stream()
+          .map(a -> new Slot(
+              a, AbilityTracker.orderId(a), playerClass.abilities().indexOf(a)))
+          .toList();
     }
-    return slots;
+    return allSlots;
   }
 
   private static boolean isVisible(Slot slot, boolean forSpace, boolean showAll) {
     PotentiaConfig o = PotentiaConfig.get();
-    if (slot.isPassive()) {
+    Ability ability = slot.ability();
+    if (ability.isPassive()) {
       return o.showPassives;
     }
     if (forSpace && !o.condenseOnlyOnCooldown) {
@@ -170,9 +157,9 @@ public final class AbilityBar {
     }
     return !o.showOnlyOnCooldown
         || showAll
-        || slot.cooldownTicks() > 0
-        || slot.info().maxCharges() > 0
-            && (slot.info().cooldownTicks() <= 0 || o.alwaysShowAbilitiesWithCharges);
+        || ability.isOnCooldown()
+        || ability.maxCharges() > 0
+            && (ability.cooldownTicks() == 0 || o.alwaysShowAbilitiesWithCharges);
   }
 
   boolean showsEverything() {
@@ -300,8 +287,9 @@ public final class AbilityBar {
       return 1;
     }
     long now = System.nanoTime();
-    boolean busy = AbilityTracker.status().silenceRemainingTicks() > 0
-        || allSlots().stream().anyMatch(s -> s.cooldownTicks() > 0 || s.durationTicks() > 0);
+    boolean busy = AbilityTracker.status().isSilenced()
+        || allSlots().stream()
+            .anyMatch(s -> s.ability().isOnCooldown() || s.ability().isActive());
     if (busy) {
       lastBusyNanos = now;
     }
@@ -362,7 +350,7 @@ public final class AbilityBar {
 
   private void drawTimers(DrawContext context, TextRenderer font, PotentiaConfig o, Window window) {
     List<Slot> active = allSlots().stream()
-        .filter(slot -> slot.durationTicks() > 0 && group(slot.orderId()) != Group.HIDDEN)
+        .filter(slot -> slot.ability().isActive() && group(slot.orderId()) != Group.HIDDEN)
         .toList();
     if (active.isEmpty()) {
       return;
@@ -378,12 +366,13 @@ public final class AbilityBar {
     for (int i = 0; i < active.size(); i++) {
       Slot slot = active.get(i);
       float y = top + i * (height + ROW_GAP);
-      float fraction = durationFraction(slot);
+      float fraction = slot.ability().durationFraction();
+      int remaining = slot.ability().remainingDurationTicks();
       drawBarSprites(context, slot.owner(), left, y, width, height, fraction > 0 ? fraction : 1);
-      String time = seconds(slot.durationTicks());
+      String time = seconds(remaining);
       float textTop = y + (height - font.fontHeight) / 2 + 1;
       float timeLeft = left + width - 3 - font.getWidth(time);
-      int colour = timerColour(o, slot.durationTicks(), base);
+      int colour = timerColour(o, remaining, base);
       drawText(context, font, time, timeLeft, textTop, 1, colour, true);
       String name = font.trimToWidth(slot.name(), Math.max(0, (int) (timeLeft - left) - 6));
       drawText(context, font, name, left + 3, textTop, 1, base, true);
@@ -406,9 +395,7 @@ public final class AbilityBar {
     int textColor = argb(o.textColor);
     PlayerStatus status = AbilityTracker.status();
     int silence = status.silenceRemainingTicks();
-    int initialSilence = status.initialSilenceTicks();
-    float silenceFraction =
-        silence <= 0 || initialSilence <= 0 ? 0 : (float) silence / initialSilence;
+    float silenceFraction = status.silenceFraction();
     long now = System.nanoTime();
 
     for (int layer = 0; layer < 2; layer++) {
@@ -454,7 +441,9 @@ public final class AbilityBar {
     float sx = x - (scaled - size) / 2;
     float sy = y - (scaled - size) / 2;
 
-    float durationFraction = durationFraction(slot);
+    Ability ability = slot.ability();
+    boolean onCooldown = ability.isOnCooldown();
+    float durationFraction = ability.durationFraction();
     if (durationFraction > 0 && o.durationMode == DurationMode.CIRCLE) {
       int colour = durationFraction > 0.1f ? 0xFF00FF00 : 0xFFFF0000;
       float thickness = Math.max(1, 4 * size / 32f);
@@ -464,16 +453,14 @@ public final class AbilityBar {
     }
 
     Sprite icon = icon(slot);
-    if (o.grayOnCooldown && slot.cooldownTicks() > 0) {
+    if (o.grayOnCooldown && onCooldown) {
       RenderSystem.setShaderColor(0.5f, 0.5f, 0.5f, alpha);
     }
     Draw.sprite(context, icon, sx, sy, scaled, scaled);
     RenderSystem.setShaderColor(1, 1, 1, alpha);
 
-    int fullCooldown = slot.info().cooldownTicks();
-    if (fullCooldown > 0) {
-      float cooldown = (float) slot.cooldownTicks() / fullCooldown;
-      float fraction = Math.min(Math.max(cooldown, silenceFraction), 1);
+    if (ability.cooldownTicks() > 0) {
+      float fraction = Math.max(ability.cooldownFraction(), silenceFraction);
       if (fraction > 0) {
         Sprite overlay = AbilityIcons.shared("cooldown_overlay");
         float height =
@@ -488,7 +475,7 @@ public final class AbilityBar {
       RenderSystem.setShaderColor(1, 1, 1, alpha);
     }
 
-    boolean silenced = silence > 0 || o.silencedBorderOnCooldown && slot.cooldownTicks() > 0;
+    boolean silenced = silence > 0 || o.silencedBorderOnCooldown && onCooldown;
     Draw.sprite(context, AbilityIcons.border(slot.owner(), silenced), sx, sy, scaled, scaled);
 
     if (durationFraction > 0 && o.durationMode == DurationMode.BAR) {
@@ -497,17 +484,9 @@ public final class AbilityBar {
   }
 
   private static Sprite icon(Slot slot) {
-    boolean full = slot.hasCharges() && slot.charges() == slot.info().maxCharges();
-    Optional<String> mode = slot.ability() == null ? Optional.empty() : slot.ability().mode();
-    return AbilityIcons.icon(slot.owner(), slot.name(), mode, full);
-  }
-
-  private static float durationFraction(Slot slot) {
-    int initial = slot.ability() == null ? 0 : slot.ability().initialDurationTicks();
-    if (initial <= 0) {
-      initial = slot.info().durationTicks().orElse(0);
-    }
-    return initial <= 0 ? 0 : Math.min(1, (float) slot.durationTicks() / initial);
+    Ability ability = slot.ability();
+    boolean full = ability.hasCharges() && ability.charges() == ability.maxCharges();
+    return AbilityIcons.icon(slot.owner(), slot.name(), ability.mode(), full);
   }
 
   private static void drawDurationBar(
@@ -579,7 +558,8 @@ public final class AbilityBar {
       int silence,
       int colour,
       long now) {
-    int cooldown = slot.cooldownTicks();
+    Ability ability = slot.ability();
+    int cooldown = ability.remainingCooldownTicks();
     if ((cooldown > 0 || silence > 0) && o.showCooldownText) {
       int ticks = Math.max(cooldown, silence);
       String time = formatTicks(ticks, o.tenthsBelowSeconds);
@@ -597,12 +577,13 @@ public final class AbilityBar {
         drawText(context, font, time, left, top, scale, timeColour, true);
       }
     }
-    if (slot.hasCharges()) {
-      String charges = String.valueOf(slot.charges());
+    if (ability.hasCharges()) {
+      String charges = String.valueOf(ability.charges());
       Draw.outlinedText(context, font, charges, x + o.textOffset, y + o.textOffset, colour);
     }
-    if (o.showDurationText && slot.durationTicks() > 0) {
-      String text = seconds(slot.durationTicks());
+    int duration = ability.remainingDurationTicks();
+    if (o.showDurationText && duration > 0) {
+      String text = seconds(duration);
       float scale = o.durationTextScale;
       float width = font.getWidth(text) * scale;
       float height = font.fontHeight * scale;
@@ -619,7 +600,7 @@ public final class AbilityBar {
         case BELOW -> y + size + 1;
         default -> y + (size - height) / 2;
       };
-      int durationColour = timerColour(o, slot.durationTicks(), colour);
+      int durationColour = timerColour(o, duration, colour);
       drawText(context, font, text, left, top, scale, durationColour, false);
     }
     AbilityTracker.State state = tracker.find(slot.name());
