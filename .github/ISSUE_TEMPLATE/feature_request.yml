@@ -1,0 +1,32 @@
+name: Feature request
+description: Suggest a new feature or a change to an existing one
+labels: ["request"]
+body:
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you suggest
+      options:
+        - label: I searched the existing issues and didn't find this idea.
+          required: true
+        - label: As far as I know, this follows Monumenta's rules.
+          required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would it solve?
+      placeholder: ...
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: What should Potentia do?
+      description: Describe how it would look and work in the game. You can add pictures here.
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else?
+      description: For example, another mod that already does this.

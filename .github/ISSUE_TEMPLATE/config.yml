@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Monumentum and MonumentumApi
+    url: https://github.com/gradleuu/Monumentum/issues
+    about: Report problems with these mods in the Monumentum repository.

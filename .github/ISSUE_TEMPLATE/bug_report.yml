@@ -1,0 +1,47 @@
+name: Bug report
+description: Report a crash or something that works incorrectly
+labels: ["bug"]
+body:
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you report
+      options:
+        - label: I searched the existing issues and didn't find this bug.
+          required: true
+        - label: I use the latest version of Potentia.
+          required: false
+  - type: input
+    id: mod-version
+    attributes:
+      label: Potentia version
+      placeholder: "1.2.0"
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Also say what you expected to happen. You can add screenshots here.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to reproduce it
+      description: Include your class, your specialization and the ability if they matter.
+      placeholder: |
+        1. ...
+    validations:
+      required: true
+  - type: textarea
+    id: mods
+    attributes:
+      label: Other mods
+      description: List your other mods, including Monumentum if you use it. Say if the bug still happens without them.
+  - type: textarea
+    id: log
+    attributes:
+      label: Log or crash report
+      description: Paste `logs/latest.log`, or the newest file in `crash-reports` if the game crashed. Remove anything private first.
+      render: text
